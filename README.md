@@ -87,10 +87,38 @@ pnpm dev:cli -- chat --agent main --message "hello liuclaw"
 
 ### Processing behavior
 
-- New inbox note body is treated as prompt.
+- New inbox note body is treated as prompt by default.
 - LiuClaw routes by folder `<agentId>`.
 - Reply note is written to corresponding outbox folder.
 - Source note is marked with `[liuclaw:processed:<runId>]`.
+
+### Kindle -> Gemini command (automated scenario)
+
+Use this note format in `LiuClaw/Inbox/<agentId>`:
+
+- Title: `<sessionId>: kindle-to-gemini`
+- Body:
+
+```text
+book_title: Deep Work
+location: 1287
+question: What is the key argument in this section?
+```
+
+Execution behavior:
+
+1. LiuClaw activates Kindle, searches the `book_title`, jumps to `location`, and copies text.
+2. LiuClaw opens Gemini in Chrome via Playwright and sends excerpt + `question`.
+3. LiuClaw writes Gemini's response to `LiuClaw/Outbox/<agentId>`.
+
+Prerequisites:
+
+- macOS Automation permissions for terminal/Node to control `System Events`, `Kindle`, and `Google Chrome`.
+- Playwright runtime installed:
+
+```bash
+pnpm add -D playwright
+```
 
 ### Manual trigger
 

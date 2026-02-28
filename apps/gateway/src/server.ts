@@ -46,6 +46,10 @@ export async function startGateway(config: GatewayConfig): Promise<void> {
         runtimeManager,
         sessionStore,
         pollIntervalMs: config.notesPollIntervalMs,
+        geminiUrl: config.geminiUrl,
+        geminiTimeoutMs: config.geminiTimeoutMs,
+        geminiProfileDir: config.geminiProfileDir,
+        kindleSettleDelaySeconds: config.kindleSettleDelaySeconds,
         onError: (error) => {
           // eslint-disable-next-line no-console
           console.error("[notes-channel]", error);

@@ -26,3 +26,5 @@ export class InMemoryChannelRegistry {
 }
 
 export * from "./apple-notes.js";
+export * from "./kindle-automation.js";
+export * from "./gemini-playwright.js";

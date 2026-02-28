@@ -1,0 +1,25 @@
+{
+  "name": "liuclaw",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenClaw-inspired personal agent gateway architecture for macOS (Apple Silicon).",
+  "packageManager": "pnpm@9.15.3",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev": "pnpm --filter @liuclaw/gateway dev",
+    "dev:cli": "pnpm --filter @liuclaw/cli dev",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "format": "pnpm -r format"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.11",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^2.1.8"
+  }
+}

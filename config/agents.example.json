@@ -1,0 +1,22 @@
+{
+  "agents": [
+    {
+      "agentId": "main",
+      "model": "claude-sonnet-4",
+      "workspacePath": "workspace/main",
+      "notes": {
+        "inboxFolder": "LiuClaw/Inbox/main",
+        "outboxFolder": "LiuClaw/Outbox/main"
+      }
+    },
+    {
+      "agentId": "research",
+      "model": "gpt-5",
+      "workspacePath": "workspace/research",
+      "notes": {
+        "inboxFolder": "LiuClaw/Inbox/research",
+        "outboxFolder": "LiuClaw/Outbox/research"
+      }
+    }
+  ]
+}

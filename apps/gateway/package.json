@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@liuclaw/agent-runtime": "workspace:*",
+    "@liuclaw/channel-adapters": "workspace:*",
     "@liuclaw/core": "workspace:*",
     "@liuclaw/protocol": "workspace:*",
     "ws": "^8.18.0"

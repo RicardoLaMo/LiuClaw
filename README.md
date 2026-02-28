@@ -1,38 +1,43 @@
 # LiuClaw
 
-LiuClaw is an OpenClaw-inspired, local-first agent gateway project for your Mac mini M4.
-It starts with a clean architecture and minimal runtime so you can iterate toward a full multi-channel assistant.
+LiuClaw is an OpenClaw-inspired, local-first agent gateway for your Mac mini M4.
+It is built as a modular monorepo so you can evolve from local experimentation to a multi-agent assistant platform.
 
 ## Goals
 
 - Run a secure local WebSocket gateway on macOS.
-- Keep agent runtime, protocol, and channel adapters modular.
-- Support future multi-agent routing and workspace-scoped skills.
-- Stay production-oriented: typed protocol, testable modules, CI from day one.
+- Keep protocol, runtime, and channel adapters independently evolvable.
+- Support multi-agent routing with per-agent model isolation.
+- Use Apple Notes as a practical local communication channel.
 
-## Architecture (v1)
+## Architecture (Phase 2)
 
 ```mermaid
 flowchart LR
   CLI[CLI Client] -->|WS| GW[Gateway]
-  UIs[Future UI / Channels] -->|WS| GW
+  WS[Other WS Clients] -->|WS| GW
   GW --> PR[Protocol Validation]
-  GW --> AR[Agent Runtime]
-  GW --> CA[Channel Adapter Registry]
-  AR --> SK[Workspace Skills]
-  AR --> MEM[Memory Layer]
+  GW --> ARM[AgentRuntimeManager]
+  ARM --> AR1[Agent Runtime: main]
+  ARM --> AR2[Agent Runtime: research]
+  GW --> SS[Session Store]
+  GW --> AN[Apple Notes Poll Loop]
+  AN --> AI[LiuClaw/Inbox/<agentId>]
+  AN --> AO[LiuClaw/Outbox/<agentId>]
 ```
 
-Detailed architecture: `docs/architecture/v1.md`
+Detailed architecture:
+- `docs/architecture/v1.md`
+- `docs/architecture/apple-notes-channel.md`
 
 ## Monorepo Layout
 
-- `apps/gateway`: WebSocket gateway daemon
+- `apps/gateway`: WebSocket gateway daemon + Notes loop
 - `apps/cli`: local control/testing CLI
 - `packages/protocol`: wire protocol schemas + parsing
 - `packages/core`: shared domain types/utilities
-- `packages/agent-runtime`: agent execution orchestration
-- `packages/channel-adapters`: channel adapter interfaces/registry
+- `packages/agent-runtime`: per-agent runtime implementation
+- `packages/channel-adapters`: Notes adapter + channel abstractions
 - `docs/`: architecture, plans, and skill roadmaps
 
 ## macOS M4 Setup
@@ -45,6 +50,7 @@ Detailed architecture: `docs/architecture/v1.md`
 ```bash
 pnpm install
 cp .env.example .env
+cp config/agents.example.json config/agents.json
 pnpm build
 pnpm test
 ```
@@ -55,19 +61,74 @@ pnpm test
 pnpm dev
 ```
 
-4. In another terminal, run CLI:
+4. In another terminal, inspect configured agents:
 
 ```bash
-pnpm dev:cli -- chat --message "hello liuclaw"
+pnpm dev:cli -- agents
 ```
 
-## Roadmap
+5. Send a direct runtime message through WS:
 
-- Phase 1: local gateway + typed protocol + single-agent runtime
-- Phase 2: multi-agent routing and workspace isolation
-- Phase 3: channel connectors (Telegram/Discord/WhatsApp)
-- Phase 4: memory + evaluation + tool ecosystem
+```bash
+pnpm dev:cli -- chat --agent main --message "hello liuclaw"
+```
 
-## Skills Roadmap for Claw Development
+## Apple Notes Channel
 
-See `docs/skills/claw-agent-development-skills.md` for the curated skill stack to build LiuClaw effectively.
+### Folder conventions
+
+- Inbox: `LiuClaw/Inbox/<agentId>`
+- Outbox: `LiuClaw/Outbox/<agentId>`
+
+### Note title format
+
+- `<sessionId>: <subject>`
+- `sessionId` is inferred from the title prefix.
+
+### Processing behavior
+
+- New inbox note body is treated as prompt.
+- LiuClaw routes by folder `<agentId>`.
+- Reply note is written to corresponding outbox folder.
+- Source note is marked with `[liuclaw:processed:<runId>]`.
+
+### Manual trigger
+
+- You can force a poll/sync cycle:
+
+```bash
+pnpm dev:cli -- notes-sync
+```
+
+## Multi-agent configuration
+
+`config/agents.json` example:
+
+```json
+{
+  "agents": [
+    {
+      "agentId": "main",
+      "model": "claude-sonnet-4",
+      "workspacePath": "workspace/main",
+      "notes": {
+        "inboxFolder": "LiuClaw/Inbox/main",
+        "outboxFolder": "LiuClaw/Outbox/main"
+      }
+    },
+    {
+      "agentId": "research",
+      "model": "gpt-5",
+      "workspacePath": "workspace/research",
+      "notes": {
+        "inboxFolder": "LiuClaw/Inbox/research",
+        "outboxFolder": "LiuClaw/Outbox/research"
+      }
+    }
+  ]
+}
+```
+
+## Skills roadmap for Claw development
+
+See `docs/skills/claw-agent-development-skills.md` for the recommended workflow and skills stack.

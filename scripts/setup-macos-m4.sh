@@ -21,6 +21,12 @@ if [ ! -f .env ]; then
   echo "Created .env from .env.example"
 fi
 
+if [ ! -f config/agents.json ]; then
+  mkdir -p config
+  cp config/agents.example.json config/agents.json
+  echo "Created config/agents.json from example"
+fi
+
 echo "Running typecheck + tests..."
 pnpm typecheck
 pnpm test

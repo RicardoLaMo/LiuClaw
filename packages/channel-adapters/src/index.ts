@@ -24,3 +24,5 @@ export class InMemoryChannelRegistry {
     return [...this.adapters.keys()];
   }
 }
+
+export * from "./apple-notes.js";

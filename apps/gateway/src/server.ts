@@ -1,14 +1,12 @@
 import { createServer } from "node:http";
-import { AgentRuntime } from "@liuclaw/agent-runtime";
 import { GatewayHealth } from "@liuclaw/core";
-import {
-  EventFrame,
-  RequestFrame,
-  ResponseFrame,
-  parseInboundFrame
-} from "@liuclaw/protocol";
+import { EventFrame, RequestFrame, ResponseFrame, parseInboundFrame } from "@liuclaw/protocol";
 import { WebSocketServer, type WebSocket } from "ws";
+import { AgentRuntimeManager } from "./agent-runtime-manager.js";
+import { loadAgentRegistry } from "./agent-registry.js";
 import { GatewayConfig } from "./config.js";
+import { NotesChannelLoop } from "./notes-channel-loop.js";
+import { SessionStore } from "./session-store.js";
 
 function write(ws: WebSocket, frame: ResponseFrame | EventFrame): void {
   ws.send(JSON.stringify(frame));
@@ -23,20 +21,49 @@ function writeError(ws: WebSocket, id: string, code: string, message: string): v
   });
 }
 
+function createHealth(bootTime: number): GatewayHealth {
+  return {
+    status: "ok",
+    service: "liuclaw-gateway",
+    version: "0.2.0",
+    uptimeSeconds: Math.floor((Date.now() - bootTime) / 1000)
+  };
+}
+
 export async function startGateway(config: GatewayConfig): Promise<void> {
   const bootTime = Date.now();
-  const runtime = new AgentRuntime({ defaultModel: config.defaultModel });
+  const agentRegistry = await loadAgentRegistry({
+    configPath: config.agentsConfigPath,
+    defaultModel: config.defaultModel
+  });
+  const runtimeManager = new AgentRuntimeManager(agentRegistry);
+  const sessionStore = new SessionStore(config.sessionsDir);
+
+  const notesFeatureEnabled = config.notesEnabled && process.platform === "darwin";
+  const notesLoop = notesFeatureEnabled
+    ? new NotesChannelLoop({
+        registry: agentRegistry,
+        runtimeManager,
+        sessionStore,
+        pollIntervalMs: config.notesPollIntervalMs,
+        onError: (error) => {
+          // eslint-disable-next-line no-console
+          console.error("[notes-channel]", error);
+        }
+      })
+    : undefined;
+
+  if (config.notesEnabled && !notesFeatureEnabled) {
+    // eslint-disable-next-line no-console
+    console.warn("[notes-channel] disabled (requires macOS runtime)");
+  }
+
+  notesLoop?.start();
 
   const httpServer = createServer((req, res) => {
     if (req.url === "/healthz") {
-      const health: GatewayHealth = {
-        status: "ok",
-        service: "liuclaw-gateway",
-        version: "0.1.0",
-        uptimeSeconds: Math.floor((Date.now() - bootTime) / 1000)
-      };
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify(health));
+      res.end(JSON.stringify(createHealth(bootTime)));
       return;
     }
 
@@ -104,7 +131,11 @@ export async function startGateway(config: GatewayConfig): Promise<void> {
           ok: true,
           payload: {
             status: "connected",
-            role: frame.params.role
+            role: frame.params.role,
+            agents: runtimeManager.listAgents().map((agent) => ({
+              agentId: agent.agentId,
+              model: agent.model
+            }))
           }
         });
         return;
@@ -115,7 +146,13 @@ export async function startGateway(config: GatewayConfig): Promise<void> {
         return;
       }
 
-      await handleRequest(ws, frame, runtime, bootTime, () => eventSeq++);
+      await handleRequest(ws, frame, {
+        runtimeManager,
+        sessionStore,
+        bootTime,
+        nextSeq: () => eventSeq++,
+        notesLoop
+      });
     });
   });
 
@@ -127,26 +164,53 @@ export async function startGateway(config: GatewayConfig): Promise<void> {
   console.log(`LiuClaw gateway listening at ws://${config.host}:${config.port}`);
 }
 
+interface RequestContext {
+  runtimeManager: AgentRuntimeManager;
+  sessionStore: SessionStore;
+  bootTime: number;
+  nextSeq: () => number;
+  notesLoop?: NotesChannelLoop;
+}
+
 async function handleRequest(
   ws: WebSocket,
   frame: RequestFrame,
-  runtime: AgentRuntime,
-  bootTime: number,
-  nextSeq: () => number
+  context: RequestContext
 ): Promise<void> {
   if (frame.method === "health") {
-    const health: GatewayHealth = {
-      status: "ok",
-      service: "liuclaw-gateway",
-      version: "0.1.0",
-      uptimeSeconds: Math.floor((Date.now() - bootTime) / 1000)
-    };
-
     write(ws, {
       type: "res",
       id: frame.id,
       ok: true,
-      payload: health
+      payload: createHealth(context.bootTime)
+    });
+    return;
+  }
+
+  if (frame.method === "agents.list") {
+    write(ws, {
+      type: "res",
+      id: frame.id,
+      ok: true,
+      payload: {
+        agents: context.runtimeManager.listAgents()
+      }
+    });
+    return;
+  }
+
+  if (frame.method === "channel.notes.sync") {
+    if (!context.notesLoop) {
+      writeError(ws, frame.id, "notes_disabled", "Apple Notes channel is disabled");
+      return;
+    }
+
+    await context.notesLoop.runOnce();
+    write(ws, {
+      type: "res",
+      id: frame.id,
+      ok: true,
+      payload: { synced: true }
     });
     return;
   }
@@ -163,29 +227,59 @@ async function handleRequest(
       return;
     }
 
-    const result = await runtime.runTurn({
-      agentId: params.agentId ?? "main",
-      prompt: params.prompt,
-      sessionId: params.sessionId
-    });
+    const agentId = params.agentId ?? "main";
+    if (!context.runtimeManager.hasAgent(agentId)) {
+      writeError(ws, frame.id, "unknown_agent", `Unknown agent: ${agentId}`);
+      return;
+    }
 
-    write(ws, {
-      type: "event",
-      event: "agent",
-      seq: nextSeq(),
-      payload: {
-        runId: result.runId,
-        status: "completed",
-        preview: result.output
-      }
-    });
+    const sessionId = params.sessionId ?? frame.id;
 
-    write(ws, {
-      type: "res",
-      id: frame.id,
-      ok: true,
-      payload: result
-    });
+    try {
+      await context.sessionStore.appendTurn({
+        agentId,
+        sessionId,
+        role: "user",
+        text: params.prompt
+      });
+
+      const result = await context.runtimeManager.runTurn({
+        agentId,
+        prompt: params.prompt,
+        sessionId
+      });
+
+      await context.sessionStore.appendTurn({
+        agentId,
+        sessionId,
+        role: "assistant",
+        text: result.output,
+        runId: result.runId
+      });
+
+      write(ws, {
+        type: "event",
+        event: "agent",
+        seq: context.nextSeq(),
+        payload: {
+          runId: result.runId,
+          status: "completed",
+          preview: result.output,
+          agentId
+        }
+      });
+
+      write(ws, {
+        type: "res",
+        id: frame.id,
+        ok: true,
+        payload: result
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown runtime error";
+      writeError(ws, frame.id, "agent_failed", message);
+    }
+
     return;
   }
 
